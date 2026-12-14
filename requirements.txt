@@ -1,0 +1,13 @@
+# member-photo-verification - Python 3.10+ (Docker image and CI use 3.11)
+fastapi>=0.110
+uvicorn>=0.29
+python-multipart>=0.0.9        # multipart/form-data uploads
+mediapipe>=0.10.32,<2          # Tasks API: Face Landmarker + BlazeFace (models via download_models.sh)
+opencv-contrib-python>=4.10,<5 # YuNet, SFace; pulled in by mediapipe - 5.x not yet tested
+numpy>=2
+protobuf>=6.33.5               # pulled in by onnx/onnxruntime; CVE-2026-0994
+pillow>=10
+urllib3>=2.8.0                 # not used directly; keeps any transitive copy patched (CVE-2026-97689)
+# AuraFace comparison model (optional)
+onnxruntime>=1.17
+onnx>=1.15

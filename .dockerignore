@@ -1,0 +1,10 @@
+.git
+.gitignore
+.dockerignore
+.venv
+**/__pycache__
+.pytest_cache
+/models
+/reports
+/test_sets
+tests

@@ -1,0 +1,762 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Profile Photo Verification</title>
+<script>
+  /* ---------------------------------------------------------------------------
+     API location - change these two values to point at the service.
+     ------------------------------------------------------------------------- */
+  // Empty = same origin: the API serves this page, so requests go to the same host (no CORS, no auth).
+  // To point at a service elsewhere, set e.g. BASE_URL = "http://127.0.0.1", PORT = 3000.
+  const BASE_URL = "";
+  const PORT = null;               // set to null if BASE_URL already includes the port / path
+
+  /* Headers sent on every request when the Bearer token box is empty. Fill in the values here.
+     Empty values are not sent. Don't commit real keys: keep them in your local copy only. */
+  const DEFAULT_HEADERS = {
+    // Optional custom headers sent when the Bearer token box is empty. Leave empty for a no-auth service.
+  };
+</script>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e3e1dc;
+    --accent: #1d1d1b; --pass: #1f7a4d; --pass-bg: #e6f3ec; --fail: #b3261e; --fail-bg: #fbeaea;
+    --warn: #8a5a00; --warn-bg: #fdf3dd; --alert: #8e3b8e; --alert-bg: #f6e9f6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151514; --card: #1f1f1d; --ink: #f1efea; --muted: #a3a19b; --line: #34332f;
+      --accent: #f1efea; --pass: #6fcf97; --pass-bg: #18301f; --fail: #f28b82; --fail-bg: #3a1c1a;
+      --warn: #f2c66d; --warn-bg: #352a12; --alert: #e3a3e3; --alert-bg: #321f32;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 64px; }
+  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 24px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .pill { font-size: 12.5px; border: 1px solid var(--line); background: var(--card); border-radius: 999px;
+          padding: 4px 12px; color: var(--muted); white-space: nowrap; }
+  .pill::before { content: "●"; margin-right: 6px; color: var(--muted); }
+  .pill.on::before { color: var(--pass); }
+  .pill.off::before { color: var(--fail); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .grid > *, .stack > * { min-width: 0; }
+  @media (max-width: 680px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .card h2 { font-size: 15px; margin: 0 0 2px; }
+  .hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+  .drop { position: relative; aspect-ratio: 4 / 3; border: 1.5px dashed var(--line); border-radius: 10px;
+          display: flex; align-items: center; justify-content: center; overflow: hidden; background: var(--bg);
+          transition: border-color .15s; }
+  .drop.over { border-color: var(--accent); }
+  .drop img { width: 100%; height: 100%; object-fit: contain; display: none; }
+  .drop.has img { display: block; }
+  .drop .empty { color: var(--muted); font-size: 13px; text-align: center; padding: 12px; }
+  .drop.has .empty { display: none; }
+  .row { display: flex; align-items: center; gap: 10px; margin-top: 12px; min-width: 0; }
+  .fname { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  input[type=file] { display: none; }
+  .btn { appearance: none; border: 1px solid var(--accent); background: transparent; color: var(--ink);
+         border-radius: 999px; padding: 8px 16px; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .btn:hover { background: var(--line); }
+  .btn.primary { background: var(--accent); color: var(--bg); }
+  .btn.primary:hover { opacity: .9; }
+  .btn:disabled { opacity: .4; cursor: not-allowed; }
+  .actions { display: flex; align-items: center; gap: 14px; margin: 20px 0; flex-wrap: wrap; }
+  .actions .note { color: var(--muted); font-size: 13px; }
+  .spinner { width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--ink);
+             border-radius: 50%; animation: spin .8s linear infinite; display: none; }
+  .busy .spinner { display: inline-block; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .error { background: var(--fail-bg); color: var(--fail); border-radius: 10px; padding: 10px 14px; display: none; }
+
+  #result { display: none; }
+  .stack { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+  .verdict { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+             border-radius: 14px; padding: 18px 20px; }
+  .verdict.pass { background: var(--pass-bg); color: var(--pass); }
+  .verdict.fail { background: var(--fail-bg); color: var(--fail); }
+  .verdict.invalid { background: var(--warn-bg); color: var(--warn); }
+  .verdict .status { font-size: 26px; font-weight: 800; letter-spacing: .02em; }
+  .verdict .why { font-size: 14px; color: var(--ink); opacity: .85; max-width: 520px; }
+  .meter-wrap { min-width: 260px; flex: 1; max-width: 420px; }
+  .meter-label { display: flex; justify-content: space-between; font-size: 13px; color: var(--ink); }
+  .meter-label b { font-size: 20px; font-variant-numeric: tabular-nums; }
+  .meter { position: relative; height: 10px; background: var(--card); border-radius: 999px; margin-top: 6px; }
+  .meter .fill { height: 100%; border-radius: 999px; background: currentColor; width: 0; transition: width .5s ease; }
+  .meter .mark { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--ink); opacity: .6; }
+  .meter .mark span { position: absolute; top: 16px; left: -18px; font-size: 11px; color: var(--ink); white-space: nowrap; }
+  .facts { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+  .chip b { font-variant-numeric: tabular-nums; }
+  h3 { font-size: 15px; margin: 0 0 10px; }
+  h3 .light { font-weight: 400; color: var(--muted); font-size: 13px; }
+  .alerts { margin: 0; padding-left: 18px; }
+  .alerts li { margin: 2px 0; }
+  .tablewrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  td.val { font-variant-numeric: tabular-nums; }
+  td .msg { color: var(--muted); font-size: 12.5px; }
+  .tag { display: inline-block; border-radius: 6px; padding: 1px 8px; font-size: 11.5px; font-weight: 700; letter-spacing: .03em; }
+  .tag.PASS, .tag.VALID, .tag.FREE { background: var(--pass-bg); color: var(--pass); }
+  .tag.FAIL, .tag.INVALID { background: var(--fail-bg); color: var(--fail); }
+  .tag.WARN, .tag.PAID, .tag.SKIPPED { background: var(--warn-bg); color: var(--warn); }
+  .tag.ALERT, .tag.CHECK { background: var(--alert-bg); color: var(--alert); }
+  .filters { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+  .filters button { border: 1px solid var(--line); background: transparent; color: var(--ink); border-radius: 999px;
+                    padding: 3px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  .filters button.on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+  .models { display: grid; gap: 8px; }
+  .mrow { display: grid; grid-template-columns: minmax(150px, 1.1fr) minmax(120px, 1fr) 2fr; gap: 12px; align-items: center;
+          padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+  .mrow .mname { font-weight: 600; }
+  .mrow .mval { font-variant-numeric: tabular-nums; }
+  .mrow .mval b { font-size: 18px; }
+  .mrow .mval small { color: var(--muted); display: block; font-size: 12px; }
+  .mrow .mlic { font-size: 12.5px; color: var(--muted); }
+  .mrow .mlic a { color: inherit; }
+  .mrow.off { opacity: .55; }
+  .mrow > details { grid-column: 1 / -1; font-size: 12.5px; }
+  .mrow > details pre { max-height: 260px; overflow: auto; background: var(--bg); padding: 8px; border-radius: 8px;
+                        white-space: pre-wrap; word-break: break-word; margin: 6px 0 0; font-size: 12px; }
+  .mname .tag { margin-left: 6px; vertical-align: 1px; }
+  .det .models { margin-top: 6px; }
+  .det .mrow { grid-template-columns: 1fr 1fr; } .det .mrow .mlic { grid-column: 1 / -1; }
+  .mrow .mval small, .mrow .mlic { overflow-wrap: anywhere; }
+  @media (max-width: 680px) {
+    .mrow { grid-template-columns: 1fr 1fr; } .mrow .mlic { grid-column: 1 / -1; }
+    .meter-wrap { min-width: 0; width: 100%; }
+  }
+  footer { color: var(--muted); font-size: 12.5px; margin-top: 28px; }
+  .conn { margin-bottom: 16px; }
+  .conn-grid { display: grid; grid-template-columns: 2fr 1.2fr auto; gap: 10px; align-items: end; }
+  @media (max-width: 680px) { .conn-grid { grid-template-columns: 1fr; } }
+  .field label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
+  .field input { width: 100%; font: inherit; font-size: 13.5px; padding: 8px 10px; border: 1px solid var(--line);
+                 border-radius: 8px; background: var(--bg); color: var(--ink); }
+  .checks-list { display: grid; gap: 8px; margin-top: 14px; }
+  .api-row { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .api-row .top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .api-row code { font-size: 13px; }
+  .api-row .meta { color: var(--muted); font-size: 12.5px; margin-left: auto; }
+  .api-row .detail { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+  .api-row details { margin-top: 6px; font-size: 12.5px; }
+  .api-row pre { max-height: 260px; overflow: auto; background: var(--bg); padding: 8px; border-radius: 8px;
+                 white-space: pre-wrap; word-break: break-word; margin: 6px 0 0; }
+  /* threshold overrides */
+  .ovr summary, .log summary { cursor: pointer; font-weight: 600; font-size: 15px; }
+  .ovr { margin-bottom: 16px; }
+  .fold > summary { cursor: pointer; }
+  .fold > summary .fold-title { font-weight: 600; font-size: 15px; }
+  .fold > summary .help { color: var(--muted); font-size: 13px; font-weight: 400; margin-left: 6px; }
+  .fold[open] > summary { margin-bottom: 10px; }
+  .ovr .bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 10px 0 4px; }
+  .ovr h4 { font-size: 13px; margin: 14px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .ovr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 12px; }
+  .ovr-grid .field label { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .ovr-grid .field input.set { border-color: var(--accent); font-weight: 600; }
+  .ovr-grid .field input:invalid { border-color: var(--fail); }
+  .count { font-size: 12.5px; color: var(--muted); }
+  /* per-photo detection result */
+  .det { margin-top: 12px; font-size: 13px; display: none; }
+  .det .line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .det ul { margin: 6px 0 0; padding-left: 18px; }
+  .det details { margin-top: 6px; }
+  .det table { font-size: 12.5px; }
+  .det th, .det td { padding: 5px 6px; }
+  .row .btn.small { padding: 6px 12px; font-size: 13.5px; }
+  .row .spinner { flex: none; }
+  .row.busy .spinner { display: inline-block; }
+  /* request log */
+  .log { margin-top: 24px; }
+  .log-list { display: grid; gap: 8px; margin-top: 10px; }
+  .log-item { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+  .log-item > summary { font-weight: 400; font-size: 13px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .log-item > summary .meta { color: var(--muted); margin-left: auto; font-size: 12.5px; }
+  .log-item h5 { font-size: 12px; margin: 10px 0 4px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .log-item pre { max-height: 360px; overflow: auto; background: var(--bg); padding: 8px; border-radius: 8px;
+                  white-space: pre-wrap; word-break: break-word; margin: 0; font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Profile Photo Verification</h1>
+      <p class="sub">Compare a new photo against a reference photo using member-photo-verification. Photos are not
+        saved; refreshing the page clears them.</p>
+    </div>
+    <span class="pill" id="service">Checking service…</span>
+  </header>
+
+  <details class="card conn fold" id="connCard">
+    <summary><span class="fold-title">API connection</span><span class="help">Base URL, Bearer token and the
+      status of /ping, /health and /licences</span></summary>
+    <p class="hint">Requests go through the staging API gateway. A Bearer token is optional. This demo runs without authentication; leave it empty. Any token is kept in this page only and is cleared on refresh.</p>
+    <div class="conn-grid">
+      <div class="field"><label for="baseUrl">Base URL</label><input id="baseUrl" spellcheck="false"></div>
+      <div class="field"><label for="token">Bearer token</label><input id="token" type="password" placeholder="Optional" autocomplete="off"></div>
+      <button class="btn" id="checkBtn">Check APIs</button>
+    </div>
+    <div class="checks-list" id="apiChecks"></div>
+  </details>
+
+  <details class="card ovr" id="ovrCard">
+    <summary>Threshold overrides <span class="count" id="ovrCount"></span></summary>
+    <p class="hint" style="margin-top:8px">Optional. Leave a box empty to use the service's config.ini value (shown
+      greyed out). Values you enter are sent with every <code>/face_detection</code> and <code>/face_similarity</code>
+      request from this page, for those requests only. Hover a box for what it controls.</p>
+    <div class="bar"><button class="btn" id="ovrReset" type="button">Clear all</button>
+      <span class="count" id="ovrError" style="color:var(--fail)"></span></div>
+    <h4>Image checks</h4><div class="ovr-grid" id="ovrImage"></div>
+    <h4>Face checks</h4><div class="ovr-grid" id="ovrFace"></div>
+  </details>
+
+  <div class="grid">
+    <section class="card" data-slot="reference_image">
+      <div class="card-head">
+        <div><h2>Reference photo</h2><p class="hint">The trusted photo already on file</p></div>
+        <span class="slot-status"></span>
+      </div>
+      <div class="drop"><img alt="Reference photo preview"><div class="empty">Drop an image here<br>or use Browse</div></div>
+      <div class="row">
+        <label class="btn">Browse&hellip;<input type="file" accept="image/jpeg,image/png,image/webp,image/bmp"></label>
+        <button class="btn small detect" type="button" disabled title="Upload a photo first">Check photo</button>
+        <span class="spinner"></span>
+        <span class="fname">No file chosen</span>
+      </div>
+      <div class="det"></div>
+    </section>
+
+    <section class="card" data-slot="candidate_image">
+      <div class="card-head">
+        <div><h2>New photo</h2><p class="hint">The photo to verify as the profile photo</p></div>
+        <span class="slot-status"></span>
+      </div>
+      <div class="drop"><img alt="New photo preview"><div class="empty">Drop an image here<br>or use Browse</div></div>
+      <div class="row">
+        <label class="btn">Browse&hellip;<input type="file" accept="image/jpeg,image/png,image/webp,image/bmp"></label>
+        <button class="btn small detect" type="button" disabled title="Upload a photo first">Check photo</button>
+        <span class="spinner"></span>
+        <span class="fname">No file chosen</span>
+      </div>
+      <div class="det"></div>
+    </section>
+  </div>
+
+  <div class="actions" id="actions">
+    <button class="btn primary" id="compareBtn" disabled>Compare photos</button>
+    <span class="spinner"></span>
+    <span class="note" id="apiNote"></span>
+  </div>
+  <div class="error" id="error"></div>
+
+  <section id="result" class="stack">
+    <div class="verdict" id="verdict">
+      <div>
+        <div class="status" id="status"></div>
+        <div class="why" id="why"></div>
+      </div>
+      <div class="meter-wrap">
+        <div class="meter-label"><span id="meterLabel">Match confidence</span><span><b id="ci">&ndash;</b> / 100</span></div>
+        <div class="meter"><div class="fill" id="fill"></div><div class="mark" id="mark"><span id="markLabel"></span></div></div>
+      </div>
+    </div>
+
+    <div class="facts" id="facts"></div>
+
+    <div class="card" id="notesCard" style="display:none">
+      <h3>Things to note</h3>
+      <ul class="alerts" id="notes"></ul>
+    </div>
+
+    <details class="card fold" id="modelsCard" style="display:none">
+      <summary><span class="fold-title">Model comparison</span><span class="help">Each model's own result:
+        face similarity, face detection and face landmarks</span></summary>
+      <p class="hint">Every model's own result, shown separately. PRIMARY / DECISION models decide the result;
+        COMPARISON models are shown alongside for reference only. Expand "Model response" for a model's raw output.
+        Licence notes are a summary; confirm with Legal before commercial use.</p>
+      <div id="simBlock">
+        <h3>Face similarity <span class="light">(same person in both photos?)</span></h3>
+        <div class="models" id="simModels"></div>
+      </div>
+      <h3 style="margin-top:16px">Face detection <span class="light">(confidence a clear face was found &mdash; not similarity)</span></h3>
+      <div class="models" id="detModels"></div>
+      <h3 style="margin-top:16px">Face landmarks <span class="light">(points located on the main face, used for the eye, sunglasses and headwear checks)</span></h3>
+      <div class="models" id="lmModels"></div>
+    </details>
+
+    <details class="card fold" id="checksCard">
+      <summary><span class="fold-title">All checks</span><span class="help">Every image and face check for each
+        photo, with its value, requirement and result</span></summary>
+      <div class="filters" id="imageTabs">
+        <button data-img="reference" class="on">Reference photo</button>
+        <button data-img="candidate">New photo</button>
+      </div>
+      <div class="filters" id="filters">
+        <button data-f="all" class="on">All</button>
+        <button data-f="issues">Issues only</button>
+      </div>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>Result</th><th>Stage</th><th>Check</th><th>Value</th><th>Required</th></tr></thead>
+          <tbody id="checks"></tbody>
+        </table>
+      </div>
+    </details>
+  </section>
+
+  <details class="card log" id="logCard">
+    <summary>API requests and responses <span class="count" id="logCount">(none yet)</span></summary>
+    <p class="hint" style="margin-top:8px">Every call this page makes, newest first. The Bearer token and x-api-key are masked.</p>
+    <div class="bar" style="display:flex;gap:10px"><button class="btn" id="logClear" type="button">Clear</button></div>
+    <div class="log-list" id="logList"></div>
+  </details>
+
+  <footer>Checks run in order: image checks, then face checks, then face comparison. A blocking failure stops the
+    later steps. FAIL = blocking, WARN = information only, ALERT = possible sunglasses or headwear.
+    Results are for review &mdash; check before use.</footer>
+</main>
+
+<script>
+(() => {
+  const DEFAULT_API = PORT ? `${BASE_URL.replace(/\/+$/, "")}:${PORT}` : BASE_URL.replace(/\/+$/, "");
+  const apiBase = () => ($("baseUrl").value.trim() || DEFAULT_API).replace(/\/+$/, "");
+  const $ = (id) => document.getElementById(id);
+  const files = { reference_image: null, candidate_image: null };
+
+  // ---- threshold overrides (match api/overrides.py; defaults = etl/config.ini) ----------
+  // [name, default, min, max, step, description]
+  const OVERRIDES = {
+    ovrImage: [
+      ["max_working_side_px", 1280, 320, 4096, 1, "Longest side (px) the image is downscaled to before analysis"],
+      ["image_min_width_px", 600, 1, null, 1, "image_resolution: minimum width (px)"],
+      ["image_min_height_px", 600, 1, null, 1, "image_resolution: minimum height (px)"],
+      ["image_min_megapixels", 0.36, 0, null, "any", "image_resolution: minimum megapixels (checked as well as width and height)"],
+      ["print_width_mm", 35.0, 0, null, "any", "effective_ppi: target print width (mm). 0 turns the check off"],
+      ["effective_ppi_min", 300.0, 0, null, "any", "effective_ppi: minimum PPI at the print width"],
+      ["embedded_ppi_min", 72.0, 0, null, "any", "embedded_ppi: minimum PPI in the file metadata. 0 turns the check off"],
+      ["image_brightness_min", 30.0, 0, 255, "any", "image_brightness: minimum mean brightness (0-255)"],
+      ["image_brightness_max", 230.0, 0, 255, "any", "image_brightness: maximum mean brightness (0-255)"],
+      ["image_contrast_min", 20.0, 0, null, "any", "image_contrast: minimum contrast"],
+      ["image_sharpness_min", 20.0, 0, null, "any", "image_sharpness: minimum whole-image sharpness"],
+      ["image_noise_max", 12.0, 0, null, "any", "image_noise: maximum noise"],
+      ["colourfulness_min", 8.0, 0, null, "any", "colourfulness: minimum colourfulness (black & white check)"],
+    ],
+    ovrFace: [
+      ["detector_score_min", 0.90, 0, 1, "any", "detector_confidence: minimum detector score (0-1)"],
+      ["significant_face_ratio", 0.25, 0, 1, "any", "primary_face_clear: faces at least this share of the biggest face's area count"],
+      ["primary_dominance_min", 2.0, 1, null, "any", "primary_face_clear: main face prominence must be this many times the next"],
+      ["face_min_side_px", 160, 1, null, 1, "face_size: minimum face side (px)"],
+      ["eye_distance_min_px", 60, 1, null, 1, "eye_distance: minimum distance between the eyes (px)"],
+      ["detail_eye_distance_min_px", 40, 1, null, 1, "Minimum eye distance (px) to inspect eyes, sunglasses and headwear"],
+      ["face_area_ratio_min", 0.08, 0, 1, "any", "face_area_ratio: minimum share of the photo"],
+      ["face_area_ratio_max", 0.65, 0, 1, "any", "face_area_ratio: maximum share of the photo"],
+      ["face_center_offset_max", 0.25, 0, 0.5, "any", "face_centered: maximum offset from the centre"],
+      ["face_edge_margin_min", 0.02, 0, 0.5, "any", "face_not_cropped: minimum margin to every edge"],
+      ["landmarks_inside_min", 0.98, 0, 1, "any", "face_fully_visible: minimum share of landmarks inside the photo"],
+      ["eye_open_ratio_min", 0.18, 0, 1, "any", "eyes_open: minimum eye openness ratio"],
+      ["eye_uncertain_ratio", 0.25, 0, 1, "any", "eyes_open: below this ratio, eye-white must also be visible"],
+      ["eye_white_share_min", 0.10, 0, 1, "any", "eyes_open / no_sunglasses: minimum visible eye-white share"],
+      ["sunglasses_certain_ratio", 0.35, 0, 2, "any", "no_sunglasses: eye/cheek brightness below this = sunglasses"],
+      ["sunglasses_dark_ratio", 0.50, 0, 2, "any", "no_sunglasses: below this, sunglasses unless eye-white is visible"],
+      ["forehead_skin_min", 0.40, 0, 1, "any", "no_hat_or_headwear: minimum share of visible forehead skin"],
+      ["skin_colour_distance", 18.0, 0, null, "any", "no_hat_or_headwear: maximum colour distance counted as skin"],
+      ["roll_max_deg", 15.0, 0, 90, "any", "head_roll: maximum head tilt (degrees)"],
+      ["yaw_asymmetry_max", 0.25, 0, 1, "any", "head_yaw: maximum left/right turn asymmetry"],
+      ["pitch_ratio_min", 0.30, 0, 2, "any", "head_pitch: minimum up/down ratio"],
+      ["pitch_ratio_max", 0.75, 0, 2, "any", "head_pitch: maximum up/down ratio"],
+      ["face_sharpness_min", 60.0, 0, null, "any", "face_sharpness: minimum face sharpness"],
+      ["face_brightness_min", 70.0, 0, 255, "any", "face_brightness: minimum face brightness (0-255)"],
+      ["face_brightness_max", 200.0, 0, 255, "any", "face_brightness: maximum face brightness (0-255)"],
+      ["face_contrast_min", 30.0, 0, null, "any", "face_contrast: minimum face contrast"],
+      ["clipped_pct_max", 8.0, 0, 100, "any", "exposure_clipping: maximum % of clipped face pixels"],
+      ["lighting_balance_max", 0.35, 0, 2, "any", "lighting_balance: maximum left/right shadow difference"],
+    ],
+  };
+
+  Object.entries(OVERRIDES).forEach(([gridId, fields]) => {
+    $(gridId).innerHTML = fields.map(([n, def, min, max, step, desc]) =>
+      `<div class="field" title="${desc}. Default ${def}."><label for="o_${n}">${n}</label>
+       <input id="o_${n}" data-ovr="${n}" type="number" inputmode="decimal" placeholder="${def}"
+              min="${min}"${max != null ? ` max="${max}"` : ""} step="${step}"></div>`).join("");
+  });
+  const ovrInputs = () => [...document.querySelectorAll("[data-ovr]")];
+  function overrideValues() {
+    const out = {};
+    ovrInputs().forEach((i) => { if (i.value.trim() !== "") out[i.dataset.ovr] = i.value.trim(); });
+    return out;
+  }
+  function ovrStatus() {
+    const vals = overrideValues(), bad = ovrInputs().filter((i) => !i.checkValidity()).map((i) => i.dataset.ovr);
+    ovrInputs().forEach((i) => i.classList.toggle("set", i.value.trim() !== ""));
+    const n = Object.keys(vals).length;
+    $("ovrCount").textContent = n ? `(${n} set)` : "(none set - config.ini values)";
+    $("ovrError").textContent = bad.length ? `Out of range: ${bad.join(", ")}` : "";
+    return !bad.length;
+  }
+  document.addEventListener("input", (e) => { if (e.target.dataset && e.target.dataset.ovr) ovrStatus(); });
+  $("ovrReset").addEventListener("click", () => { ovrInputs().forEach((i) => (i.value = "")); ovrStatus(); });
+  ovrStatus();
+  function appendOverrides(fd) {
+    Object.entries(overrideValues()).forEach(([k, v]) => fd.append(k, v));
+  }
+
+  // ---- request log: every API call, newest first ------------------------------------
+  let logN = 0;
+  const maskToken = (h) => Object.fromEntries(Object.entries(h).map(([k, v]) =>
+    [k, k.toLowerCase() === "authorization" ? v.replace(/(Bearer\s+).*/i, "$1••••••")
+       : k.toLowerCase() === "x-api-key" ? "••••••" : v]));
+  function describeBody(body) {
+    if (!(body instanceof FormData)) return null;
+    const out = {};
+    for (const [k, v] of body.entries())
+      out[k] = v instanceof File ? `<file: ${v.name}, ${v.type || "unknown type"}, ${(v.size / 1024).toFixed(1)} KB>` : v;
+    return out;
+  }
+  function logCall(entry) {
+    logN++;
+    $("logCount").textContent = `(${logN})`;
+    const tag = entry.ok ? "PASS" : "FAIL";
+    const el = document.createElement("details");
+    el.className = "log-item";
+    el.innerHTML = `<summary><span class="tag ${tag}">${esc(entry.status)}</span><code>${esc(entry.method)} ${esc(entry.path)}</code>
+        <span class="meta">${esc(entry.time)} · ${entry.ms} ms</span></summary>
+      <h5>Request</h5><pre>${esc(JSON.stringify({ url: entry.url, method: entry.method, headers: entry.headers,
+        form_data: entry.form || undefined }, null, 2))}</pre>
+      <h5>Response</h5><pre>${esc(typeof entry.response === "string" ? entry.response : JSON.stringify(entry.response, null, 2))}</pre>`;
+    $("logList").prepend(el);
+  }
+  $("logClear").addEventListener("click", () => { $("logList").innerHTML = ""; logN = 0; $("logCount").textContent = "(none yet)"; });
+
+  async function apiFetch(path, options = {}) {
+    const headers = { ...authHeaders(), ...(options.headers || {}) };
+    const url = apiBase() + path, method = options.method || "GET", t0 = performance.now();
+    const entry = { url, path, method, headers: maskToken(headers), form: describeBody(options.body),
+                    time: new Date().toLocaleTimeString("en-GB") };
+    try {
+      const res = await fetch(url, { cache: "no-store", ...options, headers });
+      const text = await res.text();
+      let body = null;
+      try { body = JSON.parse(text); } catch { /* not JSON */ }
+      logCall({ ...entry, ok: res.ok, status: res.status, ms: Math.round(performance.now() - t0), response: body ?? text });
+      return { res, body };
+    } catch (e) {
+      logCall({ ...entry, ok: false, status: "ERR", ms: Math.round(performance.now() - t0), response: String(e) });
+      throw e;
+    }
+  }
+  const urls = {};
+  let report = null, imageTab = "reference", filter = "all";
+
+  $("baseUrl").value = DEFAULT_API;
+  const updateNote = () => ($("apiNote").textContent =
+    `Compare calls ${apiBase()}/face_similarity; Check photo calls /face_detection. JPG, PNG, WEBP or BMP.`);
+  updateNote();
+  $("baseUrl").addEventListener("change", () => { updateNote(); checkApis(); });
+
+  // ---- helpers ---------------------------------------------------------------
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const label = (n) => n.replace(/_/g, " ").replace(/^\w/, (m) => m.toUpperCase());
+  const tagOf = (c) => c.passed ? "PASS" : ({ blocking: "FAIL", alert: "ALERT", warning: "WARN" }[c.severity] || "WARN");
+  const licTag = (k) => ({ free: "FREE TO USE", paid: "PAID LICENCE", check: "CHECK LICENCE" }[k] || "");
+  const fmtVal = (v) => (v === null || v === undefined) ? "–" : (typeof v === "object" ? JSON.stringify(v) : v);
+
+  // Bearer token if one is entered; otherwise the DEFAULT_HEADERS set at the top of the page.
+  function authHeaders() {
+    const t = $("token").value.trim().replace(/^Bearer\s+/i, "");
+    if (t) return { Authorization: `Bearer ${t}` };
+    return Object.fromEntries(Object.entries(DEFAULT_HEADERS).filter(([, v]) => String(v || "").trim() !== ""));
+  }
+
+  async function getJSON(path, options = {}) {
+    const { res, body: parsed } = await apiFetch(path, options);
+    if (res.status === 401 || res.status === 403)
+      throw new Error(`${res.status} ${res.status === 401 ? "Unauthorised" : "Forbidden"} - add a valid staging Bearer token above.`);
+    const body = parsed || {};
+    if (!res.ok) throw new Error(body.detail ? (typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail))
+                                             : `Server error (${res.status})`);
+    return body;
+  }
+
+  // ---- service status ----------------------------------------------------------
+  // ---- API status checks (GET endpoints) ---------------------------------------
+  const unreachable = () => `Could not reach ${apiBase()}. Check the URL, your network/VPN, and that the gateway ` +
+    `allows browser (CORS) requests - use curl if the browser is blocked.`;
+
+  const API_CHECKS = [
+    { path: "/ping", summary: (b) => b.status === "ok" ? "Service is up" : JSON.stringify(b) },
+    { path: "/health", summary: (b) =>
+        `Env ${b.app_env} · decision model ${b.decision_model} · loaded: ${b.models_loaded.join(", ")}` +
+        (Object.keys(b.models_unavailable || {}).length ? ` · unavailable: ${Object.keys(b.models_unavailable).join(", ")}` : "") },
+    { path: "/licences", summary: (b) =>
+        `${b.length} models · ${b.every((m) => m.commercial_use) ? "all licensed for commercial use" : "check licences"}` +
+        ` (${b.map((m) => `${m.display_name}: ${m.licence_name}`).join(", ")})` },
+  ];
+
+  async function checkApis() {
+    $("checkBtn").disabled = true;
+    $("service").className = "pill"; $("service").textContent = "Checking service…";
+    $("apiChecks").innerHTML = API_CHECKS.map((c) =>
+      `<div class="api-row" id="chk-${c.path.slice(1)}"><div class="top"><span class="tag SKIPPED">…</span>
+       <code>GET ${esc(c.path)}</code><span class="meta">checking…</span></div></div>`).join("");
+    let ok = 0;
+    for (const c of API_CHECKS) {
+      const el = $(`chk-${c.path.slice(1)}`), t0 = performance.now();
+      let tag = "FAIL", status = "–", detail = "", body = null;
+      try {
+        const r = await apiFetch(c.path);
+        const res = r.res;
+        status = res.status;
+        body = r.body;
+        if (res.ok && body) { tag = "PASS"; ok++; detail = c.summary(body); }
+        else detail = res.status === 401 || res.status === 403 ? "Not authorised - add a valid staging Bearer token."
+                    : res.status === 404 ? "Not found - check the branch name / path prefix in the URL."
+                    : (body && (body.detail || body.error)) || `HTTP ${res.status}`;
+      } catch (e) { detail = unreachable(); }
+      const ms = Math.round(performance.now() - t0);
+      el.innerHTML = `<div class="top"><span class="tag ${tag}">${tag}</span><code>GET ${esc(c.path)}</code>
+        <span class="meta">HTTP ${esc(status)} · ${ms} ms</span></div><div class="detail">${esc(detail)}</div>` +
+        (body ? `<details><summary>Response</summary><pre>${esc(JSON.stringify(body, null, 2))}</pre></details>` : "");
+      if (c.path === "/health" && tag === "PASS") {
+        $("service").className = "pill on"; $("service").textContent = `Service online · ${body.app_env} · ${body.decision_model}`;
+      }
+    }
+    if (!ok) { $("service").className = "pill off"; $("service").textContent = "Service not reachable"; $("connCard").open = true; }
+    else if ($("service").className === "pill") { $("service").className = "pill on"; $("service").textContent = "Service online"; }
+    $("checkBtn").disabled = false;
+  }
+  $("checkBtn").addEventListener("click", checkApis);
+  checkApis();
+
+  // ---- uploads (previews stay in the browser only) ------------------------------
+  function setFile(slot, file) {
+    if (!file || !file.type.startsWith("image/")) return;
+    const card = document.querySelector(`[data-slot="${slot}"]`);
+    files[slot] = file;
+    if (urls[slot]) URL.revokeObjectURL(urls[slot]);
+    urls[slot] = URL.createObjectURL(file);
+    card.querySelector("img").src = urls[slot];
+    card.querySelector(".drop").classList.add("has");
+    card.querySelector(".fname").textContent = file.name;
+    const det = card.querySelector(".detect");
+    det.disabled = false; det.title = "Run /face_detection on this photo";
+    card.querySelector(".det").style.display = "none";
+    document.querySelectorAll(".slot-status").forEach((el) => (el.innerHTML = ""));
+    $("result").style.display = "none";
+    $("error").style.display = "none";
+    $("compareBtn").disabled = !(files.reference_image && files.candidate_image);
+  }
+
+  document.querySelectorAll("[data-slot]").forEach((card) => {
+    const slot = card.dataset.slot, input = card.querySelector("input"), drop = card.querySelector(".drop");
+    input.addEventListener("change", () => setFile(slot, input.files[0]));
+    card.querySelector(".detect").addEventListener("click", () => detectPhoto(slot));
+    drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+    drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+    drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); setFile(slot, e.dataTransfer.files[0]); });
+  });
+
+  // ---- compare -----------------------------------------------------------------
+  $("compareBtn").addEventListener("click", async () => {
+    const fd = new FormData();
+    fd.append("reference_image", files.reference_image);
+    fd.append("candidate_image", files.candidate_image);
+    if (!ovrStatus()) { showError("Fix the out-of-range threshold overrides first."); return; }
+    appendOverrides(fd);
+    $("compareBtn").disabled = true;
+    $("actions").classList.add("busy");
+    $("error").style.display = "none";
+    try {
+      render(await getJSON("/face_similarity", { method: "POST", body: fd }));
+    } catch (err) {
+      $("error").textContent = err.message === "Failed to fetch" ? unreachable()
+        : err.message;
+      $("error").style.display = "block";
+    } finally {
+      $("compareBtn").disabled = false;
+      $("actions").classList.remove("busy");
+    }
+  });
+
+  function showError(msg) { $("error").textContent = msg; $("error").style.display = "block"; }
+
+  // ---- single-photo check (/face_detection) ----------------------------------------
+  function checksTable(v) {
+    const rows = [...v.image_checks.map((c) => ["Image", c]), ...v.face_checks.map((c) => ["Face", c])];
+    return `<div class="tablewrap"><table><thead><tr><th>Result</th><th>Stage</th><th>Check</th><th>Value</th><th>Required</th></tr></thead><tbody>` +
+      rows.map(([stage, c]) => { const t = tagOf(c);
+        return `<tr><td><span class="tag ${t}">${t}</span></td><td>${stage}</td><td>${esc(label(c.name))}` +
+          `${!c.passed && c.message ? `<div class="msg">${esc(c.message)}</div>` : ""}</td>` +
+          `<td class="val">${esc(fmtVal(c.value))}</td><td>${esc(c.requirement)}</td></tr>`; }).join("") +
+      `</tbody></table></div>`;
+  }
+
+  async function detectPhoto(slot) {
+    const card = document.querySelector(`[data-slot="${slot}"]`), btn = card.querySelector(".detect"),
+          row = card.querySelector(".row"), out = card.querySelector(".det");
+    if (!files[slot]) return;
+    if (!ovrStatus()) { showError("Fix the out-of-range threshold overrides first."); return; }
+    const fd = new FormData();
+    fd.append("image", files[slot]);
+    appendOverrides(fd);
+    btn.disabled = true; row.classList.add("busy"); $("error").style.display = "none";
+    try {
+      const r = await getJSON("/face_detection", { method: "POST", body: fd });
+      card.querySelector(".slot-status").innerHTML = `<span class="tag ${r.status}">${r.status}</span>`;
+      const issues = [...r.image_checks, ...r.face_checks].filter((c) => !c.passed).length;
+      const total = r.image_checks.length + r.face_checks.length;
+      const notes = [...r.failures, ...r.alerts];
+      const ovr = Object.keys(r.config_overrides || {}).length;
+      out.innerHTML = `<div class="line"><span class="tag ${r.status}">${r.status}</span>
+          <span>${total - issues}/${total} checks passed${r.failed_stage ? ` · failed ${esc(label(r.failed_stage))}` : ""}
+          · ${r.processing_ms} ms${ovr ? ` · ${ovr} override(s) applied` : ""}</span></div>` +
+        (notes.length ? `<ul>${[...new Set(notes)].map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : "") +
+        `<details><summary>All checks</summary>${checksTable(r)}</details>` +
+        `<details><summary>Models (${(r.detection_models || []).length + (r.landmark_models || []).length})</summary>` +
+        `<div class="models">${[...(r.detection_models || []), ...(r.landmark_models || [])].map((m) => modelRow(m)).join("")
+          || `<p class="hint">No models run - the photo failed image checks.</p>`}</div></details>`;
+      out.style.display = "block";
+    } catch (err) {
+      showError(err.message === "Failed to fetch" ? unreachable() : err.message);
+    } finally {
+      btn.disabled = false; row.classList.remove("busy");
+    }
+  }
+
+  // ---- rendering ---------------------------------------------------------------
+  function render(r) {
+    report = r;
+    const sim = r.similarity;
+    $("verdict").className = "verdict " + ({ PASSED: "pass", FAILED: "fail" }[r.status] || "invalid");
+    $("status").textContent = r.status;
+    $("why").textContent = sim ? `${sim.band}. ${r.message}` : r.message;
+
+    const ci = sim ? sim.confidence : null, pass = sim ? sim.pass_threshold : 95;
+    $("meterLabel").textContent = sim ? `${sim.decision_model} match confidence` : "Match confidence";
+    $("ci").textContent = ci == null ? "–" : ci.toFixed(1);
+    $("fill").style.width = (ci ?? 0) + "%";
+    $("mark").style.left = pass + "%";
+    $("markLabel").textContent = `pass > ${pass}`;
+
+    // per-image status badges on the upload cards
+    [["reference_image", r.reference], ["candidate_image", r.candidate]].forEach(([slot, v]) => {
+      const st = v.valid === true ? "VALID" : v.valid === false ? "INVALID" : "SKIPPED";
+      document.querySelector(`[data-slot="${slot}"] .slot-status`).innerHTML =
+        `<span class="tag ${st}" title="${esc(v.failed_stage ? "Failed " + label(v.failed_stage) : st === "SKIPPED" ? "Face checks not run" : "")}">${st}</span>`;
+    });
+
+    const facts = [];
+    if (sim) facts.push(["Cosine similarity", sim.cosine_similarity.toFixed(3)]);
+    [["Reference", r.reference], ["New photo", r.candidate]].forEach(([n, v]) => {
+      if (v.image) facts.push([n, `${v.image.width_px}×${v.image.height_px}px`]);
+      if (v.primary_face) facts.push([`${n} faces`, v.primary_face.faces_found]);
+    });
+    facts.push(["Processed in", `${r.processing_ms} ms`]);
+    $("facts").innerHTML = facts.map(([k, v]) => `<span class="chip">${esc(k)}: <b>${esc(v)}</b></span>`).join("");
+
+    const notes = [];
+    [["Reference", r.reference], ["New photo", r.candidate]].forEach(([n, v]) => {
+      v.failures.forEach((f) => notes.push(`${n}: ${f}`));
+      v.alerts.forEach((a) => notes.push(`${n}: ${a}`));
+    });
+    $("notesCard").style.display = notes.length ? "block" : "none";
+    $("notes").innerHTML = [...new Set(notes)].map((n) => `<li>${esc(n)}</li>`).join("");
+
+    renderModels(r);
+    renderChecks();
+    $("result").style.display = "grid";
+    $("result").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  const roleTag = (m) => m.role === "comparison" ? `<span class="tag CHECK">COMPARISON</span>`
+    : `<span class="tag PASS">${esc((m.role || "primary").toUpperCase())}</span>`;
+
+  function modelValue(m) {
+    if (m.available === false) return `<small>${esc(m.error || "Not installed")}</small>`;
+    if (m.error) return `<small>Error: ${esc(m.error)}</small>`;
+    const ms = m.time_ms != null ? ` · ${m.time_ms} ms` : "";
+    if (m.task === "detection") {
+      const all = (m.face_scores || []).length > 1 ? ` (${m.face_scores.join("%, ")}%)` : "";
+      return `<b>${(m.confidence ?? 0).toFixed(1)}%</b><small>${m.faces} face(s)${esc(all)}${ms}</small>`;
+    }
+    if (m.task === "landmarks")
+      return m.landmark_points ? `<b>${m.landmark_points}</b><small>landmark points${ms}</small>`
+                               : `<small>${esc(m.note || "No landmarks found")}${ms}</small>`;
+    return m.confidence == null ? `<small>n/a</small>`
+      : `<b>${m.confidence.toFixed(1)}%</b><small>cosine ${m.cosine_similarity} · threshold ${m.threshold}${ms}</small>`;
+  }
+
+  function modelRow(m, prefix = "") {
+    const lic = `<span class="tag ${esc((m.licence || "").toUpperCase())}">${licTag(m.licence)}</span>`;
+    const link = m.licence_url ? ` <a href="${esc(m.licence_url)}" target="_blank" rel="noopener">${esc(m.licence_name)}</a>` : "";
+    return `<div class="mrow ${m.available === false ? "off" : ""}">
+      <div class="mname">${prefix ? `${esc(prefix)} · ` : ""}${esc(m.display_name)}${roleTag(m)}</div>
+      <div class="mval">${modelValue(m)}</div>
+      <div class="mlic">${lic}${link}<br>${esc(m.licence_note || "")}</div>
+      <details><summary>Model response</summary><pre>${esc(JSON.stringify(m, null, 2))}</pre></details></div>`;
+  }
+
+  // per model, reference then new photo, so the two results sit next to each other
+  function pairedRows(r, key) {
+    const out = [], order = [];
+    [["Reference", r.reference], ["New photo", r.candidate]].forEach(([n, v]) =>
+      (v[key] || []).forEach((m) => { if (!order.includes(m.model)) order.push(m.model); }));
+    order.forEach((model) => [["Reference", r.reference], ["New photo", r.candidate]].forEach(([n, v]) => {
+      const m = (v[key] || []).find((x) => x.model === model);
+      if (m) out.push(modelRow(m, n));
+    }));
+    return out.join("");
+  }
+
+  function renderModels(r) {
+    const sims = r.similarity ? r.similarity.models : [];
+    $("simBlock").style.display = sims.length ? "block" : "none";
+    $("simModels").innerHTML = sims.map((m) => modelRow(m)).join("");
+    $("detModels").innerHTML = pairedRows(r, "detection_models") || `<p class="hint">Not run.</p>`;
+    $("lmModels").innerHTML = pairedRows(r, "landmark_models") || `<p class="hint">Not run.</p>`;
+    $("modelsCard").style.display = "block";
+  }
+
+  function renderChecks() {
+    if (!report) return;
+    const v = report[imageTab];
+    const rows = [...v.image_checks.map((c) => ["Image", c]), ...v.face_checks.map((c) => ["Face", c])]
+      .filter(([, c]) => filter === "all" || !c.passed);
+    let html = rows.map(([stage, c]) => {
+      const t = tagOf(c);
+      const msg = !c.passed && c.message ? `<div class="msg">${esc(c.message)}</div>` : "";
+      return `<tr><td><span class="tag ${t}">${t}</span></td><td>${stage}</td><td>${esc(label(c.name))}${msg}</td>
+              <td class="val">${esc(fmtVal(c.value))}</td><td>${esc(c.requirement)}</td></tr>`;
+    }).join("");
+    if (!v.stages_completed.includes("face_checks"))
+      html += `<tr><td colspan="5" style="color:var(--muted)">Face checks not run${v.failed_stage === "image_checks"
+        ? " - image checks failed" : " - the other photo did not pass image checks"}.</td></tr>`;
+    $("checks").innerHTML = html || `<tr><td colspan="5" style="color:var(--muted)">No issues found.</td></tr>`;
+  }
+
+  $("imageTabs").addEventListener("click", (e) => {
+    if (!e.target.dataset.img) return;
+    imageTab = e.target.dataset.img;
+    document.querySelectorAll("#imageTabs button").forEach((b) => b.classList.toggle("on", b === e.target));
+    renderChecks();
+  });
+  $("filters").addEventListener("click", (e) => {
+    if (!e.target.dataset.f) return;
+    filter = e.target.dataset.f;
+    document.querySelectorAll("#filters button").forEach((b) => b.classList.toggle("on", b === e.target));
+    renderChecks();
+  });
+})();
+</script>
+</body>
+</html>

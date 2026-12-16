@@ -7,8 +7,15 @@ from __future__ import annotations
 
 import os
 
-from fastapi import APIRouter, Depends, File, UploadFile
-from fastapi.responses import FileResponse
+import io
+import ipaddress
+import socket
+import urllib.error
+import urllib.request
+from urllib.parse import urlparse
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi.responses import FileResponse, Response
 
 from api.dependencies import get_service, read_upload
 from api.overrides import apply_overrides, threshold_overrides
@@ -33,6 +40,55 @@ def root():
 @router.get("/ui", tags=["ops"], include_in_schema=False)
 def ui():
     return FileResponse(WEB_PAGE)
+
+
+_IMAGE_MEDIA = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp", "BMP": "image/bmp"}
+
+
+@router.get("/fetch_image", tags=["ops"],
+            summary="Download an image from a URL (used by the web page's paste-a-URL feature)",
+            description="Fetches the URL server-side and returns the image bytes so the page can put it in the "
+                        "form. The validation endpoints still accept an uploaded image only. 400 'URL has no "
+                        "image.' if the URL can't be fetched or isn't an image.")
+def fetch_image(url: str = Query(..., description="http(s) URL of an image"),
+                service: ValidationService = Depends(get_service)):
+    def no_image():
+        return HTTPException(status.HTTP_400_BAD_REQUEST, "URL has no image.")
+
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise no_image()
+    # SSRF guard: refuse private / loopback / link-local / reserved hosts
+    try:
+        ip = ipaddress.ip_address(socket.gethostbyname(parsed.hostname))
+    except (socket.gaierror, ValueError):
+        raise no_image()
+    if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+        raise no_image()
+
+    limit = service.settings.max_upload_bytes
+    req = urllib.request.Request(url, headers={"User-Agent": "photo-verification-demo"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:          # noqa: S310 (scheme checked above)
+            data = resp.read(limit + 1)
+    except (urllib.error.URLError, OSError, ValueError):
+        raise no_image()
+    if not data:
+        raise no_image()
+    if len(data) > limit:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                            f"Image is larger than {service.settings.max_upload_mb} MB.")
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as im:
+            fmt = (im.format or "").upper()
+    except Exception:
+        raise no_image()
+    if fmt not in service.settings.allowed_formats:
+        raise no_image()
+    name = os.path.basename(parsed.path) or "image"
+    return Response(content=data, media_type=_IMAGE_MEDIA.get(fmt, "application/octet-stream"),
+                    headers={"Content-Disposition": f'inline; filename="{name}"'})
 
 
 @router.get("/ping", tags=["ops"], summary="Liveness / readiness probe")

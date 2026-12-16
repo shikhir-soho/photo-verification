@@ -47,6 +47,17 @@
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   .grid > *, .stack > * { min-width: 0; }
   @media (max-width: 680px) { .grid { grid-template-columns: 1fr; } }
+  @media (max-width: 680px) {
+    main { padding: 20px 14px 48px; }
+    h1 { font-size: 20px; }
+    .sub { margin-bottom: 18px; }
+    .row { flex-wrap: wrap; }
+    .btn { padding: 10px 16px; }                 /* easier tap targets */
+    #compareBtn { width: 100%; }
+    .drop { aspect-ratio: 3 / 2; }
+    /* 16px inputs stop iOS from zooming when a field is focused */
+    .urlinput, .field input, #token, #baseUrl { font-size: 16px; }
+  }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
   .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
   .card h2 { font-size: 15px; margin: 0 0 2px; }
@@ -62,6 +73,11 @@
   .row { display: flex; align-items: center; gap: 10px; margin-top: 12px; min-width: 0; }
   .fname { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   input[type=file] { display: none; }
+  .urlrow { display: flex; gap: 8px; margin-top: 8px; }
+  .urlinput { flex: 1; min-width: 0; font: inherit; font-size: 13.5px; padding: 8px 10px;
+              border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
+  .urlmsg { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+  .urlmsg.bad { color: var(--fail); }
   .btn { appearance: none; border: 1px solid var(--accent); background: transparent; color: var(--ink);
          border-radius: 999px; padding: 8px 16px; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
   .btn:hover { background: var(--line); }
@@ -226,13 +242,19 @@
         <div><h2>Reference photo</h2><p class="hint">The trusted photo already on file</p></div>
         <span class="slot-status"></span>
       </div>
-      <div class="drop"><img alt="Reference photo preview"><div class="empty">Drop an image here<br>or use Browse</div></div>
+      <div class="drop"><img alt="Reference photo preview"><div class="empty">Drop an image, tap Browse,<br>or paste an image URL below</div></div>
       <div class="row">
         <label class="btn">Browse&hellip;<input type="file" accept="image/jpeg,image/png,image/webp,image/bmp"></label>
         <button class="btn small detect" type="button" disabled title="Upload a photo first">Check photo</button>
         <span class="spinner"></span>
         <span class="fname">No file chosen</span>
       </div>
+      <div class="urlrow">
+        <input class="urlinput" type="url" inputmode="url" autocomplete="off" spellcheck="false"
+               placeholder="…or paste an image URL">
+        <button class="btn small loadurl" type="button">Load</button>
+      </div>
+      <div class="urlmsg"></div>
       <div class="det"></div>
     </section>
 
@@ -241,13 +263,19 @@
         <div><h2>New photo</h2><p class="hint">The photo to verify as the profile photo</p></div>
         <span class="slot-status"></span>
       </div>
-      <div class="drop"><img alt="New photo preview"><div class="empty">Drop an image here<br>or use Browse</div></div>
+      <div class="drop"><img alt="New photo preview"><div class="empty">Drop an image, tap Browse,<br>or paste an image URL below</div></div>
       <div class="row">
         <label class="btn">Browse&hellip;<input type="file" accept="image/jpeg,image/png,image/webp,image/bmp"></label>
         <button class="btn small detect" type="button" disabled title="Upload a photo first">Check photo</button>
         <span class="spinner"></span>
         <span class="fname">No file chosen</span>
       </div>
+      <div class="urlrow">
+        <input class="urlinput" type="url" inputmode="url" autocomplete="off" spellcheck="false"
+               placeholder="…or paste an image URL">
+        <button class="btn small loadurl" type="button">Load</button>
+      </div>
+      <div class="urlmsg"></div>
       <div class="det"></div>
     </section>
   </div>
@@ -557,10 +585,36 @@
     $("compareBtn").disabled = !(files.reference_image && files.candidate_image);
   }
 
+  // ---- load an image from a pasted URL (fetched by the API, same origin) ----------
+  async function fetchFromUrl(slot, url) {
+    url = (url || "").trim();
+    const card = document.querySelector(`[data-slot="${slot}"]`);
+    const msg = card.querySelector(".urlmsg"), btn = card.querySelector(".loadurl");
+    if (!url) { msg.textContent = "Paste an image URL first."; msg.className = "urlmsg bad"; return; }
+    msg.textContent = "Loading\u2026"; msg.className = "urlmsg";
+    btn.disabled = true;
+    try {
+      const res = await fetch(apiBase() + "/fetch_image?url=" + encodeURIComponent(url), { headers: authHeaders() });
+      if (!res.ok) { msg.textContent = "URL has no image."; msg.className = "urlmsg bad"; return; }
+      const blob = await res.blob();
+      if (!blob.type.startsWith("image/")) { msg.textContent = "URL has no image."; msg.className = "urlmsg bad"; return; }
+      const name = ((url.split("?")[0].split("/").pop()) || "image") || "image";
+      setFile(slot, new File([blob], name, { type: blob.type }));
+      msg.textContent = "";
+    } catch (e) {
+      msg.textContent = "URL has no image."; msg.className = "urlmsg bad";
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   document.querySelectorAll("[data-slot]").forEach((card) => {
     const slot = card.dataset.slot, input = card.querySelector("input"), drop = card.querySelector(".drop");
+    const urlInput = card.querySelector(".urlinput");
     input.addEventListener("change", () => setFile(slot, input.files[0]));
     card.querySelector(".detect").addEventListener("click", () => detectPhoto(slot));
+    card.querySelector(".loadurl").addEventListener("click", () => fetchFromUrl(slot, urlInput.value));
+    urlInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); fetchFromUrl(slot, urlInput.value); } });
     drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
     drop.addEventListener("dragleave", () => drop.classList.remove("over"));
     drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); setFile(slot, e.dataTransfer.files[0]); });
